@@ -1,0 +1,134 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "User Account",
+      "description": "Private GiftVault user profile and live wallet balances. Created at $0.00 and updated atomically alongside ledger transactions.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name shown in the account menu.",
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address (PII, restricted to owner only).",
+          "maxLength": 160
+        },
+        "availableBalance": {
+          "type": "number",
+          "description": "Available USD balance ready for withdrawal."
+        },
+        "pendingBalance": {
+          "type": "number",
+          "description": "Pending USD balance awaiting card or payout review."
+        },
+        "welcomeBonusClaimed": {
+          "type": "boolean",
+          "description": "Tracks whether the one-time $15.00 welcome bonus has been credited."
+        },
+        "lastTransactionId": {
+          "type": "string",
+          "description": "ID of the most recent ledger transaction paired atomically with a balance update.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last account update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "email",
+        "availableBalance",
+        "pendingBalance",
+        "welcomeBonusClaimed",
+        "lastTransactionId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WalletTransaction": {
+      "title": "Wallet Transaction",
+      "description": "Immutable per-user ledger entry created atomically with wallet balance updates.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the transaction owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["bonus", "card_sale", "withdrawal"],
+          "description": "Category of wallet transaction."
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["credit", "debit"],
+          "description": "Whether the transaction credits or debits available balance."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short human-readable transaction title.",
+          "maxLength": 100
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Concise metadata summary with masked codes or account info.",
+          "maxLength": 160
+        },
+        "amount": {
+          "type": "number",
+          "description": "Positive USD amount associated with the transaction."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Completed", "Pending Review", "Pending Payout", "Waiting Approval"],
+          "description": "Current lifecycle status of the transaction."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the transaction was recorded."
+        }
+      },
+      "required": [
+        "ownerId",
+        "type",
+        "direction",
+        "title",
+        "subtitle",
+        "amount",
+        "status",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Owner-only wallet account profile with balances and welcome bonus state."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Immutable per-user transaction ledger (welcome bonus, card sales, withdrawals)."
+    }
+  }
+}

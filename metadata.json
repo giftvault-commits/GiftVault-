@@ -1,0 +1,6 @@
+{
+  "name": "GiftVault",
+  "description": "Trade your gift cards with confidence. Browse supported brands, submit cards for review, manage your wallet, and track history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

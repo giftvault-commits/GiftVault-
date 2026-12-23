@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-gv-primary: #5146E5;
+  --color-gv-primary-hover: #4035D4;
+  --color-gv-primary-soft: #EFEDFF;
+  --color-gv-primary-banner: #EBE9FF;
+  --color-gv-secondary: #0D9488;
+  --color-gv-orange: #FF9D57;
+  --color-gv-amber: #B45D09;
+  --color-gv-bg: #F6F7FB;
+  --color-gv-surface: #FFFFFF;
+  --color-gv-text: #0B1426;
+  --color-gv-muted: #55607A;
+  --color-gv-border: #E2E6F0;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-gv-bg);
+    color: var(--color-gv-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--color-gv-bg);
+    color: var(--color-gv-text);
+    line-height: 1.55;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+    letter-spacing: -0.028em;
+  }
+
+  button, a, select, input, textarea {
+    font-family: inherit;
+  }
+
+  ::selection {
+    background-color: #DFDCFF;
+    color: #0B1426;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

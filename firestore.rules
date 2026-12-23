@@ -1,0 +1,240 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function approxEqual(a, b) {
+      return math.abs(a - b) < 0.001;
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'displayName',
+          'email',
+          'availableBalance',
+          'pendingBalance',
+          'welcomeBonusClaimed',
+          'lastTransactionId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'displayName',
+          'email',
+          'availableBalance',
+          'pendingBalance',
+          'welcomeBonusClaimed',
+          'lastTransactionId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId == userId &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 80 &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 160 &&
+        (data.availableBalance is int || data.availableBalance is float) &&
+        data.availableBalance >= 0 &&
+        data.availableBalance <= 1000000 &&
+        (data.pendingBalance is int || data.pendingBalance is float) &&
+        data.pendingBalance >= 0 &&
+        data.pendingBalance <= 1000000 &&
+        data.welcomeBonusClaimed is bool &&
+        isValidId(data.lastTransactionId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'type',
+          'direction',
+          'title',
+          'subtitle',
+          'amount',
+          'status',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'type',
+          'direction',
+          'title',
+          'subtitle',
+          'amount',
+          'status',
+          'createdAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId == userId &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.type is string &&
+        data.type in ['bonus', 'card_sale', 'withdrawal'] &&
+        data.direction is string &&
+        data.direction in ['credit', 'debit'] &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 100 &&
+        data.subtitle is string &&
+        data.subtitle.size() >= 1 &&
+        data.subtitle.size() <= 160 &&
+        (data.amount is int || data.amount is float) &&
+        data.amount >= 1 &&
+        data.amount <= 100000 &&
+        data.status is string &&
+        data.status in ['Completed', 'Pending Review', 'Pending Payout', 'Waiting Approval'] &&
+        data.createdAt is timestamp;
+    }
+
+    function userDocPath(userId) {
+      return /databases/$(database)/documents/users/$(userId);
+    }
+
+    function txDocPath(userId, txId) {
+      return /databases/$(database)/documents/users/$(userId)/transactions/$(txId);
+    }
+
+    match /users/{userId} {
+      // PII isolated strictly to authenticated owner; no collection listing permitted
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      // Account must be initialized at exactly $0.00 with bonus unclaimed
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().availableBalance == 0 &&
+        incoming().pendingBalance == 0 &&
+        incoming().welcomeBonusClaimed == false &&
+        incoming().lastTransactionId == 'account_created' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      // Action-based atomic updates wrapped with validation blueprint
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Update display name only
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          ) ||
+          // Action: One-time $15 welcome bonus paired atomically with welcome_bonus ledger entry
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['availableBalance', 'welcomeBonusClaimed', 'lastTransactionId', 'updatedAt']) &&
+            existing().welcomeBonusClaimed == false &&
+            incoming().welcomeBonusClaimed == true &&
+            incoming().lastTransactionId == 'welcome_bonus' &&
+            approxEqual(incoming().availableBalance, existing().availableBalance + 15) &&
+            !exists(txDocPath(userId, 'welcome_bonus')) &&
+            getAfter(txDocPath(userId, 'welcome_bonus')).data.type == 'bonus' &&
+            getAfter(txDocPath(userId, 'welcome_bonus')).data.amount == 15 &&
+            getAfter(txDocPath(userId, 'welcome_bonus')).data.status == 'Completed'
+          ) ||
+          // Action: Record gift card submission (replay-proof Pending Review log; balance unchanged until approved)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastTransactionId', 'updatedAt']) &&
+            !exists(txDocPath(userId, incoming().lastTransactionId)) &&
+            getAfter(txDocPath(userId, incoming().lastTransactionId)).data.type == 'card_sale' &&
+            getAfter(txDocPath(userId, incoming().lastTransactionId)).data.status == 'Pending Review'
+          ) ||
+          // Action: Prepare withdrawal hold (replay-proof atomic move from available to pending)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['availableBalance', 'pendingBalance', 'lastTransactionId', 'updatedAt']) &&
+            !exists(txDocPath(userId, incoming().lastTransactionId)) &&
+            getAfter(txDocPath(userId, incoming().lastTransactionId)).data.type == 'withdrawal' &&
+            approxEqual(incoming().availableBalance, existing().availableBalance - getAfter(txDocPath(userId, incoming().lastTransactionId)).data.amount) &&
+            approxEqual(incoming().pendingBalance, existing().pendingBalance + getAfter(txDocPath(userId, incoming().lastTransactionId)).data.amount) &&
+            incoming().availableBalance >= 0
+          )
+        );
+
+      allow delete: if false;
+
+      match /transactions/{transactionId} {
+        // Owner-only single read and scoped list query
+        allow get: if isValidId(userId) && isValidId(transactionId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        // Immutable ledger entries bound atomically to parent account balance update
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(transactionId) &&
+          isValidTransaction(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          exists(userDocPath(userId)) &&
+          getAfter(userDocPath(userId)).data.lastTransactionId == transactionId &&
+          (
+            // One-time welcome bonus transaction
+            (
+              transactionId == 'welcome_bonus' &&
+              incoming().type == 'bonus' &&
+              incoming().direction == 'credit' &&
+              incoming().amount == 15 &&
+              incoming().status == 'Completed' &&
+              get(userDocPath(userId)).data.welcomeBonusClaimed == false &&
+              getAfter(userDocPath(userId)).data.welcomeBonusClaimed == true &&
+              approxEqual(getAfter(userDocPath(userId)).data.availableBalance, get(userDocPath(userId)).data.availableBalance + 15) &&
+              getAfter(userDocPath(userId)).data.pendingBalance == get(userDocPath(userId)).data.pendingBalance
+            ) ||
+            // Gift card sale pending review transaction (wallet balance unchanged until approved)
+            (
+              incoming().type == 'card_sale' &&
+              incoming().direction == 'credit' &&
+              incoming().status == 'Pending Review' &&
+              getAfter(userDocPath(userId)).data.pendingBalance == get(userDocPath(userId)).data.pendingBalance &&
+              getAfter(userDocPath(userId)).data.availableBalance == get(userDocPath(userId)).data.availableBalance
+            ) ||
+            // Withdrawal hold transaction
+            (
+              incoming().type == 'withdrawal' &&
+              incoming().direction == 'debit' &&
+              incoming().status in ['Pending Payout', 'Waiting Approval'] &&
+              approxEqual(getAfter(userDocPath(userId)).data.availableBalance, get(userDocPath(userId)).data.availableBalance - incoming().amount) &&
+              approxEqual(getAfter(userDocPath(userId)).data.pendingBalance, get(userDocPath(userId)).data.pendingBalance + incoming().amount) &&
+              getAfter(userDocPath(userId)).data.availableBalance >= 0
+            )
+          );
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}
